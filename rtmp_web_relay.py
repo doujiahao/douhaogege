@@ -51,7 +51,7 @@ SILENCE_FRAMES_THRESHOLD = int(SILENCE_TIMEOUT_SEC * FRAMES_PER_SEC)
 MAX_SPEECH_FRAMES = int(MAX_SPEECH_SEC * FRAMES_PER_SEC)
 
 # 能量阈值（平均振幅），小于此值的帧视为静音，过滤小音量噪声
-DEFAULT_ENERGY_THRESHOLD = 2000
+DEFAULT_ENERGY_THRESHOLD = 600
 
 FFMPEG_PATH = "ffmpeg"
 
@@ -172,7 +172,8 @@ class AudioBroadcaster:
 
 class WebSocketServer:
     def __init__(self, phone_number, ws_port=DEFAULT_WS_PORT, broadcaster=None,
-                 on_client_change=None, rate_limit=True, energy_threshold=DEFAULT_ENERGY_THRESHOLD):
+                 on_client_change=None, rate_limit=True, energy_threshold=DEFAULT_ENERGY_THRESHOLD,
+                 silence_timeout=SILENCE_TIMEOUT_SEC):
         self.phone = phone_number
         self.ws_port = ws_port
         self.broadcaster = broadcaster
@@ -182,6 +183,8 @@ class WebSocketServer:
         self._loop = None
         self.rate_limit = rate_limit
         self.energy_threshold = energy_threshold   # 能量阈值，GUI 可动态修改
+        self.silence_timeout_sec = silence_timeout  # 静音超时秒数，GUI 可动态修改
+        self.silence_frames_threshold = int(self.silence_timeout_sec * FRAMES_PER_SEC)
 
         if rate_limit:
             self._conn_attempts = defaultdict(list)
@@ -203,6 +206,11 @@ class WebSocketServer:
         self.right_is_speaking = False
         self.right_silence_frames = 0
         self.right_speech_frame_count = 0
+
+    def set_silence_timeout(self, timeout_sec):
+        """设置静音超时时间（秒），动态生效"""
+        self.silence_timeout_sec = timeout_sec
+        self.silence_frames_threshold = int(timeout_sec * FRAMES_PER_SEC)
 
     def _notify(self):
         if self.on_client_change and self._loop:
@@ -248,18 +256,18 @@ class WebSocketServer:
             frame_data = self.broadcaster.get_frame(timeout=0.02)
             if frame_data is None:
                 # 无新数据时，检查是否需要强制结束当前未完成的语音段
-                # 左声道
+                # 左声道（现在是 customer）
                 if self.left_is_speaking and (self.left_speech_frame_count >= MAX_SPEECH_FRAMES or
-                                              self.left_silence_frames >= SILENCE_FRAMES_THRESHOLD):
-                    await self._send_speech_segment(self.left_speech_buffer, "agent", is_last=True)
+                                              self.left_silence_frames >= self.silence_frames_threshold):
+                    await self._send_speech_segment(self.left_speech_buffer, "customer", is_last=True)
                     self.left_speech_buffer = bytearray()
                     self.left_is_speaking = False
                     self.left_speech_frame_count = 0
                     self.left_silence_frames = 0
-                # 右声道
+                # 右声道（现在是 agent）
                 if self.right_is_speaking and (self.right_speech_frame_count >= MAX_SPEECH_FRAMES or
-                                               self.right_silence_frames >= SILENCE_FRAMES_THRESHOLD):
-                    await self._send_speech_segment(self.right_speech_buffer, "customer", is_last=True)
+                                               self.right_silence_frames >= self.silence_frames_threshold):
+                    await self._send_speech_segment(self.right_speech_buffer, "agent", is_last=True)
                     self.right_speech_buffer = bytearray()
                     self.right_is_speaking = False
                     self.right_speech_frame_count = 0
@@ -285,7 +293,7 @@ class WebSocketServer:
                 if not self.left_is_speaking:
                     self.left_is_speaking = True
                 if self.left_speech_frame_count >= MAX_SPEECH_FRAMES:
-                    await self._send_speech_segment(self.left_speech_buffer, "agent", is_last=True)
+                    await self._send_speech_segment(self.left_speech_buffer, "customer", is_last=True)
                     self.left_speech_buffer = bytearray()
                     self.left_is_speaking = False
                     self.left_speech_frame_count = 0
@@ -293,14 +301,14 @@ class WebSocketServer:
             else:
                 if self.left_is_speaking:
                     self.left_silence_frames += 1
-                    if self.left_silence_frames >= SILENCE_FRAMES_THRESHOLD:
-                        await self._send_speech_segment(self.left_speech_buffer, "agent", is_last=True)
+                    if self.left_silence_frames >= self.silence_frames_threshold:
+                        await self._send_speech_segment(self.left_speech_buffer, "customer", is_last=True)
                         self.left_speech_buffer = bytearray()
                         self.left_is_speaking = False
                         self.left_speech_frame_count = 0
                         self.left_silence_frames = 0
 
-            # ----- 处理右声道（customer） -----
+            # ----- 处理右声道（现在是 agent） -----
             energy_ok_right = is_above_energy_threshold(right_pcm, current_threshold)
             if energy_ok_right:
                 is_speech_right = self.vad_right.is_speech(right_pcm, SAMPLE_RATE)
@@ -314,7 +322,7 @@ class WebSocketServer:
                 if not self.right_is_speaking:
                     self.right_is_speaking = True
                 if self.right_speech_frame_count >= MAX_SPEECH_FRAMES:
-                    await self._send_speech_segment(self.right_speech_buffer, "customer", is_last=True)
+                    await self._send_speech_segment(self.right_speech_buffer, "agent", is_last=True)
                     self.right_speech_buffer = bytearray()
                     self.right_is_speaking = False
                     self.right_speech_frame_count = 0
@@ -322,8 +330,8 @@ class WebSocketServer:
             else:
                 if self.right_is_speaking:
                     self.right_silence_frames += 1
-                    if self.right_silence_frames >= SILENCE_FRAMES_THRESHOLD:
-                        await self._send_speech_segment(self.right_speech_buffer, "customer", is_last=True)
+                    if self.right_silence_frames >= self.silence_frames_threshold:
+                        await self._send_speech_segment(self.right_speech_buffer, "agent", is_last=True)
                         self.right_speech_buffer = bytearray()
                         self.right_is_speaking = False
                         self.right_speech_frame_count = 0
@@ -387,15 +395,16 @@ class AsyncioLoopThread(threading.Thread):
 
 
 class ServiceGUI:
-    def __init__(self, phone, rtmp_port, ws_port, energy_threshold):
+    def __init__(self, phone, rtmp_port, ws_port, energy_threshold, silence_timeout=SILENCE_TIMEOUT_SEC):
         self.phone = phone
         self.rtmp_port = rtmp_port
         self.ws_port = ws_port
         self.energy_threshold = energy_threshold
+        self.silence_timeout = silence_timeout
         self.root = tk.Tk()
         self.root.title(f"RTMP 立体声转发服务 - {phone}")
-        self.root.geometry("450x350")
-        self.root.resizable(False, False)
+        self.root.geometry("480x650")
+        self.root.resizable(True, True)
 
         title = ttk.Label(self.root, text="立体声音频转发服务 (左右声道独立VAD+能量阈值)", font=('微软雅黑', 12, 'bold'))
         title.pack(pady=10)
@@ -410,7 +419,7 @@ class ServiceGUI:
 
         mode_label = ttk.Label(info_frame, text="声道模式:", font=("微软雅黑", 11))
         mode_label.grid(row=1, column=0, sticky="e", padx=5, pady=5)
-        mode_value = ttk.Label(info_frame, text="立体声（左:agent, 右:customer）", font=("微软雅黑", 11, "bold"), foreground="purple")
+        mode_value = ttk.Label(info_frame, text="立体声（左:customer, 右:agent）", font=("微软雅黑", 11, "bold"), foreground="purple")
         mode_value.grid(row=1, column=1, sticky="w", padx=5, pady=5)
 
         rtmp_label = ttk.Label(info_frame, text="RTMP 端口:", font=("微软雅黑", 11))
@@ -448,6 +457,26 @@ class ServiceGUI:
                               font=("微软雅黑", 9), foreground="gray")
         tip_label.pack(pady=2)
 
+        # 增加断句静音超时控制区域
+        silence_frame = ttk.LabelFrame(self.root, text="断句静音超时（秒）", padding=10)
+        silence_frame.pack(fill=tk.X, padx=20, pady=5)
+
+        self.silence_slider = tk.Scale(
+            silence_frame, from_=1.0, to=5.0, orient=tk.HORIZONTAL,
+            length=300, resolution=0.1, bg="#f0f0f0",
+            command=self.on_silence_changed
+        )
+        self.silence_slider.set(self.silence_timeout)
+        self.silence_slider.pack(side=tk.LEFT, padx=5)
+
+        self.silence_label = ttk.Label(silence_frame, text=f"当前: {self.silence_timeout:.1f}s")
+        self.silence_label.pack(side=tk.LEFT, padx=10)
+
+        # 提示说明
+        silence_tip = ttk.Label(self.root, text="提示：静音超时越长，断句间隔越大，句子越长；越短越容易断句。",
+                               font=("微软雅黑", 9), foreground="gray")
+        silence_tip.pack(pady=2)
+
         self.status_bar = ttk.Label(self.root, text="服务已启动", relief=tk.SUNKEN, anchor=tk.W)
         self.status_bar.pack(fill=tk.X, side=tk.BOTTOM, padx=20, pady=10)
 
@@ -468,6 +497,16 @@ class ServiceGUI:
             # 可选：在控制台输出提示（避免频繁打印）
             # print(f"[阈值] 实时调整为 {new_thresh}")
 
+    def on_silence_changed(self, value):
+        """滑杆回调：更新静音超时，并实时同步给运行中的服务器"""
+        new_timeout = float(value)
+        self.silence_timeout = new_timeout
+        self.silence_label.config(text=f"当前: {new_timeout:.1f}s")
+        if self.ws_server:
+            # 调用 setter 更新阈值（重新计算帧数）
+            self.ws_server.set_silence_timeout(new_timeout)
+            print(f"[断句] 静音超时调整为 {new_timeout:.1f} 秒")
+
     def update_clients_count(self, count):
         self.root.after(0, self._set_clients_count, count)
 
@@ -483,11 +522,12 @@ class ServiceGUI:
             broadcaster=self.broadcaster,
             on_client_change=self.update_clients_count,
             rate_limit=True,
-            energy_threshold=self.energy_threshold
+            energy_threshold=self.energy_threshold,
+            silence_timeout=self.silence_timeout
         )
         self.event_thread = AsyncioLoopThread(self.ws_server.start())
         self.event_thread.start()
-        self.status_bar.config(text="服务运行中 - 立体声模式 | 左→agent 右→customer | 能量阈值+VAD分段")
+        self.status_bar.config(text="服务运行中 - 立体声模式 | 左→customer 右→agent | 能量阈值+VAD分段")
 
     def on_closing(self):
         if self.broadcaster:
@@ -498,7 +538,7 @@ class ServiceGUI:
         sys.exit(0)
 
 
-def run_cli(phone, rtmp_port, ws_port, energy_threshold):
+def run_cli(phone, rtmp_port, ws_port, energy_threshold, silence_timeout=SILENCE_TIMEOUT_SEC):
     broadcaster = AudioBroadcaster(port=rtmp_port)
     broadcaster.start()
     ws_server = WebSocketServer(
@@ -506,7 +546,8 @@ def run_cli(phone, rtmp_port, ws_port, energy_threshold):
         ws_port=ws_port,
         broadcaster=broadcaster,
         rate_limit=True,
-        energy_threshold=energy_threshold
+        energy_threshold=energy_threshold,
+        silence_timeout=silence_timeout
     )
     try:
         asyncio.run(ws_server.start())
@@ -522,7 +563,8 @@ async def main_async(args):
             phone=args.phone,
             rtmp_port=args.rtmp_port,
             ws_port=args.ws_port,
-            energy_threshold=args.energy_threshold
+            energy_threshold=args.energy_threshold,
+            silence_timeout=args.silence_timeout
         )
         gui.start_services()
         gui.root.mainloop()
@@ -531,7 +573,8 @@ async def main_async(args):
             phone=args.phone,
             rtmp_port=args.rtmp_port,
             ws_port=args.ws_port,
-            energy_threshold=args.energy_threshold
+            energy_threshold=args.energy_threshold,
+            silence_timeout=args.silence_timeout
         )
 
 
@@ -543,6 +586,8 @@ def parse_args():
     parser.add_argument("--ws-port", type=int, default=DEFAULT_WS_PORT, help="WebSocket 服务端口")
     parser.add_argument("--energy-threshold", type=int, default=DEFAULT_ENERGY_THRESHOLD,
                         help=f"能量阈值（平均振幅），默认 {DEFAULT_ENERGY_THRESHOLD}，数值越大对微弱声音越不敏感")
+    parser.add_argument("--silence-timeout", type=float, default=SILENCE_TIMEOUT_SEC,
+                        help=f"断句静音超时秒数，默认 {SILENCE_TIMEOUT_SEC}，范围 1-5 秒")
     parser.add_argument("--channel", type=str, default="left", help="声道选择 (left/right, 已废弃，保留用于兼容)")
     parser.add_argument("--speaker-role", type=str, default="customer", help="说话者角色 (已废弃，保留用于兼容)")
     return parser.parse_args()
