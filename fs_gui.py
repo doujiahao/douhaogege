@@ -8,10 +8,12 @@ import subprocess
 import sys
 import os
 import platform  # 新增：用于判断操作系统
+import configparser  # 新增：用于读取配置文件
 
 class FreeSWITCHStreamer:
-    def __init__(self, root):
+    def __init__(self, root, rtmp_host="172.16.16.70"):
         self.root = root
+        self.rtmp_host = rtmp_host
         self.root.title("FreeSWITCH 推流工具 + 多 ASR 服务管理")
         self.root.geometry("1100x800")
 
@@ -71,9 +73,44 @@ class FreeSWITCHStreamer:
                                       bg="#f44336", fg="white", font=("微软雅黑", 11, "bold"), padx=30)
         self.btn_stop_all.pack(side=tk.LEFT, padx=5)
 
-        # ========== 3. 多 ASR 服务管理区域 ==========
-        self.asr_frame = tk.LabelFrame(root, text="3. 多 RTMP 语音识别服务 (ASR) 管理", font=("微软雅黑", 12, "bold"), padx=10, pady=10)
-        self.asr_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        # ========== 3. rtmp_web_relay 服务管理区域（自动启动） ==========
+        self.relay_frame = tk.LabelFrame(root, text="3. rtmp_web_relay 服务管理（自动启动）", font=("微软雅黑", 12, "bold"), padx=10, pady=10)
+        self.relay_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        self.relay_info = tk.Label(self.relay_frame, text="自动检测 inbound 通道并启动服务 | RTMP端口:41300-41500 | WS端口:41600-41800",
+                                   font=("微软雅黑", 9), fg="gray")
+        self.relay_info.pack(fill=tk.X, pady=2)
+
+        self.relay_tree_frame = tk.Frame(self.relay_frame)
+        self.relay_tree_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+
+        relay_columns = ("uuid", "phone", "rtmp_port", "ws_port", "pid", "status", "action")
+        self.relay_tree = ttk.Treeview(self.relay_tree_frame, columns=relay_columns, show="headings", height=4)
+        self.relay_tree.heading("uuid", text="通道 UUID")
+        self.relay_tree.heading("phone", text="号码")
+        self.relay_tree.heading("rtmp_port", text="RTMP端口")
+        self.relay_tree.heading("ws_port", text="WS端口")
+        self.relay_tree.heading("pid", text="PID")
+        self.relay_tree.heading("status", text="状态")
+        self.relay_tree.heading("action", text="操作")
+        self.relay_tree.column("uuid", width=250, anchor=tk.CENTER)
+        self.relay_tree.column("phone", width=80, anchor=tk.CENTER)
+        self.relay_tree.column("rtmp_port", width=80, anchor=tk.CENTER)
+        self.relay_tree.column("ws_port", width=80, anchor=tk.CENTER)
+        self.relay_tree.column("pid", width=80, anchor=tk.CENTER)
+        self.relay_tree.column("status", width=80, anchor=tk.CENTER)
+        self.relay_tree.column("action", width=80, anchor=tk.CENTER)
+
+        relay_v_scroll = ttk.Scrollbar(self.relay_tree_frame, orient=tk.VERTICAL, command=self.relay_tree.yview)
+        self.relay_tree.configure(yscrollcommand=relay_v_scroll.set)
+        self.relay_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        relay_v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.relay_tree.bind("<ButtonRelease-1>", self.on_relay_tree_click)
+
+        # ========== 4. 多 ASR 服务管理区域 ==========
+        self.asr_frame = tk.LabelFrame(root, text="4. 多 RTMP 语音识别服务 (ASR) 管理", font=("微软雅黑", 12, "bold"), padx=10, pady=10)
+        self.asr_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
 
         self.frm_add = tk.Frame(self.asr_frame)
         self.frm_add.pack(fill=tk.X, pady=5)
@@ -123,6 +160,17 @@ class FreeSWITCHStreamer:
         self.selected_uuid = None
         self.asr_services = []          # ASR 服务列表
         self.stream_records = []        # 新增：记录推过流的 (uuid, port)
+
+        # ========== 5. rtmp_web_relay 服务管理 ==========
+        self.relay_services = []        # rtmp_web_relay 服务列表
+        self.known_uuids = set()        # 已处理过的通道 UUID
+        # 端口范围
+        self.rtmp_port_range = (41300, 41500)
+        self.ws_port_range = (41600, 41800)
+        # 已占用的端口
+        self.used_rtmp_ports = set()
+        self.used_ws_ports = set()
+
         self.refresh_thread = threading.Thread(target=self.auto_refresh_loop, daemon=True)
         self.refresh_thread.start()
 
@@ -250,7 +298,7 @@ class FreeSWITCHStreamer:
             messagebox.showerror("错误", "端口必须是数字")
             return
         port = int(port)
-        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} start rtmp://172.16.16.70:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} start rtmp://{self.rtmp_host}:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
         if res["success"]:
             # 记录推流 (uuid, port) 避免重复记录
             record = {"uuid": self.selected_uuid, "port": port}
@@ -270,7 +318,7 @@ class FreeSWITCHStreamer:
             messagebox.showerror("错误", "端口必须是数字")
             return
         port = int(port_str)
-        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} stop rtmp://172.16.16.70:{port}/live/stream")
+        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream")
         # 从记录中移除该项
         record = {"uuid": self.selected_uuid, "port": port}
         if record in self.stream_records:
@@ -292,7 +340,7 @@ class FreeSWITCHStreamer:
         for record in records_to_stop:
             uuid = record["uuid"]
             port = record["port"]
-            res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://172.16.16.70:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+            res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
             if res["success"]:
                 success_count += 1
                 # 从原列表中移除已停止的记录
@@ -447,6 +495,205 @@ class FreeSWITCHStreamer:
         port = int(port_str)
         self.stop_asr_service(port)
 
+    # ========== rtmp_web_relay 服务管理 ==========
+    def get_available_port(self, port_range, used_ports):
+        """获取指定范围内的可用端口"""
+        start, end = port_range
+        for port in range(start, end + 1):
+            if port not in used_ports:
+                # 检查端口是否真的可用
+                if self.is_port_available(port):
+                    return port
+        return None
+
+    def is_port_available(self, port):
+        """检查端口是否可用"""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(1)
+                result = s.connect_ex(('127.0.0.1', port))
+                return result != 0
+        except:
+            return True
+
+    def start_relay_service(self, phone_number, uuid):
+        """启动 rtmp_web_relay 服务并触发 FreeSWITCH 推流"""
+        # 获取可用端口
+        rtmp_port = self.get_available_port(self.rtmp_port_range, self.used_rtmp_ports)
+        if not rtmp_port:
+            print(f"[错误] 没有可用的 RTMP 端口（范围 {self.rtmp_port_range[0]}-{self.rtmp_port_range[1]}）")
+            return None
+
+        ws_port = self.get_available_port(self.ws_port_range, self.used_ws_ports)
+        if not ws_port:
+            print(f"[错误] 没有可用的 WebSocket 端口（范围 {self.ws_port_range[0]}-{self.ws_port_range[1]}）")
+            return None
+
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        relay_script = os.path.join(script_dir, "rtmp_web_relay.py")
+        if not os.path.exists(relay_script):
+            print(f"[错误] 未找到 rtmp_web_relay.py，请确保文件位于：{relay_script}")
+            return None
+
+        cmd = [
+            sys.executable, relay_script,
+            "--phone", phone_number,
+            "--mode", "gui",
+            "--rtmp-port", str(rtmp_port),
+            "--ws-port", str(ws_port),
+            "--channel", "left",
+            "--speaker-role", "customer"
+        ]
+
+        try:
+            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            proc = subprocess.Popen(cmd, creationflags=creationflags)
+            # 记录服务信息
+            relay_info = {
+                "uuid": uuid,
+                "phone": phone_number,
+                "rtmp_port": rtmp_port,
+                "ws_port": ws_port,
+                "process": proc,
+                "pid": proc.pid
+            }
+            self.relay_services.append(relay_info)
+            self.used_rtmp_ports.add(rtmp_port)
+            self.used_ws_ports.add(ws_port)
+            self.refresh_relay_list()
+            print(f"[成功] 已启动 rtmp_web_relay 服务：号码 {phone_number}, RTMP {rtmp_port}, WS {ws_port}, PID {proc.pid}")
+
+            # 等待一小会儿让服务启动，然后触发 FreeSWITCH 推流
+            time.sleep(1)
+            res = self.exec_fs_cli(f"uuid_record {uuid} start rtmp://{self.rtmp_host}:{rtmp_port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+            if res["success"]:
+                print(f"[成功] FreeSWITCH 推流已启动：rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                # 记录推流信息
+                self.stream_records.append({"uuid": uuid, "port": rtmp_port})
+            else:
+                print(f"[警告] FreeSWITCH 推流启动失败：{res['error']}")
+                print(f"[提示] 命令输出：{res['output']}")
+
+            return relay_info
+        except Exception as e:
+            print(f"[错误] 启动 rtmp_web_relay 服务失败：{str(e)}")
+            return None
+
+    def stop_relay_service(self, uuid):
+        """停止指定的 rtmp_web_relay 服务"""
+        for svc in self.relay_services[:]:
+            if svc["uuid"] == uuid:
+                try:
+                    # 先停止 FreeSWITCH 推流
+                    rtmp_port = svc["rtmp_port"]
+                    res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                    if res["success"]:
+                        print(f"[成功] FreeSWITCH 推流已停止：rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                    # 从 stream_records 中移除
+                    self.stream_records = [r for r in self.stream_records if not (r["uuid"] == uuid and r["port"] == rtmp_port)]
+
+                    # 停止进程
+                    if svc["process"].poll() is None:
+                        svc["process"].terminate()
+                        try:
+                            svc["process"].wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            svc["process"].kill()
+                    # 释放端口
+                    self.used_rtmp_ports.discard(rtmp_port)
+                    self.used_ws_ports.discard(svc["ws_port"])
+                    self.relay_services.remove(svc)
+                    self.refresh_relay_list()
+                    print(f"[成功] 已停止 rtmp_web_relay 服务：UUID {uuid}")
+                except Exception as e:
+                    print(f"[错误] 停止 rtmp_web_relay 服务失败：{str(e)}")
+                return
+
+    def stop_all_relay_services(self):
+        """停止所有 rtmp_web_relay 服务"""
+        for svc in self.relay_services[:]:
+            try:
+                if svc["process"].poll() is None:
+                    svc["process"].terminate()
+                    try:
+                        svc["process"].wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        svc["process"].kill()
+            except Exception as e:
+                print(f"终止进程 {svc['pid']} 时出错: {e}")
+        # 清空
+        self.relay_services.clear()
+        self.used_rtmp_ports.clear()
+        self.used_ws_ports.clear()
+        self.refresh_relay_list()
+
+    def refresh_relay_list(self):
+        """刷新 rtmp_web_relay 服务列表（需要先创建 tree 组件）"""
+        if hasattr(self, 'relay_tree'):
+            for item in self.relay_tree.get_children():
+                self.relay_tree.delete(item)
+            for svc in self.relay_services:
+                is_alive = (svc["process"].poll() is None)
+                status = "运行中" if is_alive else "已退出"
+                self.relay_tree.insert("", tk.END, values=(
+                    svc["uuid"], svc["phone"], svc["rtmp_port"],
+                    svc["ws_port"], svc["pid"], status, "停止"
+                ), tags=(svc["uuid"],))
+
+    def on_relay_tree_click(self, event):
+        """处理 rtmp_web_relay 列表点击事件"""
+        if not hasattr(self, 'relay_tree'):
+            return
+        region = self.relay_tree.identify_region(event.x, event.y)
+        if region != "cell":
+            return
+        column = self.relay_tree.identify_column(event.x)
+        if column != "#7":  # 操作列
+            return
+        item = self.relay_tree.identify_row(event.y)
+        if not item:
+            return
+        uuid = self.relay_tree.item(item, "values")[0]
+        self.stop_relay_service(uuid)
+
+    def check_new_inbound_channels(self, channels):
+        """检查新的 inbound 通道并自动启动服务，清理已断开的通道"""
+        current_uuids = set()
+        for ch in channels:
+            uuid = ch["uuid"]
+            current_uuids.add(uuid)
+            # 只处理 inbound 通道
+            if ch["direction"].lower() == "inbound":
+                if uuid not in self.known_uuids:
+                    # 新的 inbound 通道
+                    self.known_uuids.add(uuid)
+                    phone = ch["number"]
+                    print(f"[检测] 发现新 inbound 通道：UUID {uuid}, 号码 {phone}")
+                    self.start_relay_service(phone, uuid)
+
+        # 检查已断开的通道
+        disconnected = self.known_uuids - current_uuids
+        for uuid in disconnected:
+            self.known_uuids.discard(uuid)
+            # 停止对应的服务
+            self.stop_relay_service(uuid)
+
+        # 清理所有已不存在通道的推流记录（包括手动启动的推流）
+        records_to_remove = []
+        for record in self.stream_records:
+            uuid = record["uuid"]
+            if uuid not in current_uuids:
+                # 通道已经不存在了，停止推流
+                port = record["port"]
+                print(f"[清理] 通道 {uuid} 已断开，停止推流（端口 {port}）")
+                self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream")
+                records_to_remove.append(record)
+
+        # 从记录中移除
+        for record in records_to_remove:
+            if record in self.stream_records:
+                self.stream_records.remove(record)
+
     def on_closing(self):
         # 关闭前先停止所有推流（可选，避免 FreeSWITCH 残留）
         if self.stream_records:
@@ -454,6 +701,9 @@ class FreeSWITCHStreamer:
         # 停止所有 ASR 服务
         if self.asr_services:
             self.stop_all_asr_services()
+        # 停止所有 rtmp_web_relay 服务
+        if self.relay_services:
+            self.stop_all_relay_services()
         self.running = False
         self.root.destroy()
 
@@ -461,13 +711,41 @@ class FreeSWITCHStreamer:
         while self.running:
             try:
                 channels = self.get_channels()
+                # 更新 UI
                 self.root.after(0, self.update_ui, channels)
+                # 检查新的 inbound 通道
+                self.root.after(0, self.check_new_inbound_channels, channels)
+                # 刷新 relay 服务状态
+                self.root.after(0, self.refresh_relay_list)
             except Exception as e:
                 print("刷新出错：", str(e))
-            time.sleep(2)
+            time.sleep(1)
+
+
+def load_config():
+    """加载配置文件"""
+    config = configparser.ConfigParser()
+    config_file = "fs_gui_config.ini"
+    
+    # 检查配置文件是否存在
+    if os.path.exists(config_file):
+        config.read(config_file, encoding='utf-8')
+        rtmp_host = config.get('DEFAULT', 'rtmp_host', fallback='172.16.16.70')
+        return rtmp_host
+    else:
+        # 创建默认配置文件
+        config['DEFAULT'] = {
+            'rtmp_host': '172.16.16.70',
+            'description': 'FreeSWITCH 推流工具配置文件'
+        }
+        with open(config_file, 'w', encoding='utf-8') as f:
+            config.write(f)
+        print(f"[提示] 已创建默认配置文件 {config_file}")
+        return '172.16.16.70'
 
 
 if __name__ == "__main__":
+    rtmp_host = load_config()
     root = tk.Tk()
-    app = FreeSWITCHStreamer(root)
+    app = FreeSWITCHStreamer(root, rtmp_host=rtmp_host)
     root.mainloop()

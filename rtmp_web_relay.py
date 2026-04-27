@@ -108,24 +108,39 @@ class AudioBroadcaster:
             return
         self.is_running = True
         cmd = [
-            self.ffmpeg_path, "-y", "-listen", "1",
+            self.ffmpeg_path, "-y", "-listen", "1", "-timeout", "5000000",
             "-i", f"rtmp://{self.host}:{self.port}/live/stream",
             "-vn", "-acodec", "pcm_s16le",
             "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS_STEREO),
             "-f", "s16le", "-"
         ]
         print(f"RTMP 接收（立体声）: rtmp://{self.host}:{self.port}/live/stream")
+        print(f"FFmpeg 命令: {' '.join(cmd)}")
 
         def _read_loop():
             try:
-                self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                # 启动一个线程读取 stderr 输出
+                def read_stderr():
+                    while self.is_running and self.process.poll() is None:
+                        try:
+                            line = self.process.stderr.readline()
+                            if line:
+                                print(f"[FFmpeg] {line.decode('utf-8', errors='ignore').strip()}")
+                        except:
+                            break
+                threading.Thread(target=read_stderr, daemon=True).start()
+
                 while self.is_running:
                     stereo_frame = self.process.stdout.read(FRAME_SIZE_STEREO)
                     if len(stereo_frame) < FRAME_SIZE_STEREO:
                         if self.is_running:
                             print("[警告] FFmpeg 输出中断，尝试重启...")
-                            self.process.terminate()
-                            self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                            if self.process.poll() is None:
+                                self.process.terminate()
+                            time.sleep(1)
+                            self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            threading.Thread(target=read_stderr, daemon=True).start()
                             continue
                         break
                     left_pcm, right_pcm = self._split_stereo_frame(stereo_frame)
@@ -528,6 +543,8 @@ def parse_args():
     parser.add_argument("--ws-port", type=int, default=DEFAULT_WS_PORT, help="WebSocket 服务端口")
     parser.add_argument("--energy-threshold", type=int, default=DEFAULT_ENERGY_THRESHOLD,
                         help=f"能量阈值（平均振幅），默认 {DEFAULT_ENERGY_THRESHOLD}，数值越大对微弱声音越不敏感")
+    parser.add_argument("--channel", type=str, default="left", help="声道选择 (left/right, 已废弃，保留用于兼容)")
+    parser.add_argument("--speaker-role", type=str, default="customer", help="说话者角色 (已废弃，保留用于兼容)")
     return parser.parse_args()
 
 

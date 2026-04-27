@@ -157,7 +157,7 @@ async def robust_websocket_client(uri, processor, max_retries=20, base_delay=1.0
 
 def parse_args():
     parser = argparse.ArgumentParser(description="WebSocket 客户端，接收 Protobuf + WAV 音频帧")
-    parser.add_argument("--uri", default="ws://127.0.0.1:9876", help="WebSocket 服务地址")
+    parser.add_argument("--uri", default="ws://127.0.0.1:41600", help="WebSocket 服务地址")
     parser.add_argument("--save-pcm-dir", default=None, help="保存解码后的 PCM 文件的目录（可选）")
     return parser.parse_args()
 
