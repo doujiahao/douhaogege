@@ -343,12 +343,17 @@ class WebSocketServer:
                  energy_threshold_left=DEFAULT_ENERGY_THRESHOLD_LEFT,
                  energy_threshold_right=DEFAULT_ENERGY_THRESHOLD_RIGHT,
                  silence_timeout=SILENCE_TIMEOUT_SEC,
-                 on_audio_sent=None):
+                 on_audio_sent=None,
+                 on_client_info_update=None):
         self.phone = phone_number
         self.ws_port = ws_port
         self.broadcaster = broadcaster
         self.clients = set()
         self.on_client_change = on_client_change
+        self.on_client_info_update = on_client_info_update
+
+        # 客户端详细信息追踪
+        self.client_info = {}  # {websocket: {'address': ip, 'port': port, 'connect_time': datetime}}
         self.sequence_number = 0   # 全局序号，左右声道共用
         self._loop = None
         self.rate_limit = rate_limit
@@ -391,6 +396,20 @@ class WebSocketServer:
     def _notify(self):
         if self.on_client_change and self._loop:
             self._loop.call_soon_threadsafe(self.on_client_change, len(self.clients))
+        if self.on_client_info_update and self._loop:
+            self._loop.call_soon_threadsafe(self.on_client_info_update, self._get_client_info_list())
+
+    def _get_client_info_list(self):
+        """获取客户端信息列表（用于 GUI 更新）"""
+        client_list = []
+        for ws in self.clients:
+            info = self.client_info.get(ws, {})
+            client_list.append({
+                'address': info.get('address', 'unknown'),
+                'port': info.get('port', 0),
+                'connect_time': info.get('connect_time', '')
+            })
+        return client_list
 
     async def _send_speech_segment(self, pcm_data: bytes, speaker_role: str, is_last: bool):
         """发送一段语音段（WAV格式）"""
@@ -564,8 +583,17 @@ class WebSocketServer:
                 self._conn_attempts[client_ip].append(now)
 
             self.clients.add(websocket)
-            self._notify()
+
+            # 记录客户端详细信息
             addr = websocket.remote_address
+            connect_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self.client_info[websocket] = {
+                'address': addr[0] if addr else 'unknown',
+                'port': addr[1] if addr else 0,
+                'connect_time': connect_time
+            }
+
+            self._notify()
             print(f"[连接] 客户端：{addr}")
             try:
                 while True:
@@ -574,6 +602,8 @@ class WebSocketServer:
                 pass
             finally:
                 self.clients.discard(websocket)
+                if websocket in self.client_info:
+                    del self.client_info[websocket]
                 self._notify()
                 print(f"[断开] 客户端：{addr}")
 
@@ -620,7 +650,7 @@ class ServiceGUI:
 
         self.root = tk.Tk()
         self.root.title(f"RTMP 立体声转发服务 - {phone}")
-        self.root.geometry("520x750")
+        self.root.geometry("600x800")
         self.root.resizable(True, True)
 
         title = ttk.Label(self.root, text="立体声音频转发服务 (左右声道独立VAD+能量阈值)", font=('微软雅黑', 12, 'bold'))
@@ -653,6 +683,33 @@ class ServiceGUI:
         clients_label.grid(row=4, column=0, sticky="e", padx=5, pady=5)
         self.clients_value = ttk.Label(info_frame, text="0", font=("微软雅黑", 11, "bold"), foreground="green")
         self.clients_value.grid(row=4, column=1, sticky="w", padx=5, pady=5)
+
+        # 客户端详细信息列表
+        clients_list_frame = ttk.LabelFrame(self.root, text="客户端详细信息", padding=10)
+        clients_list_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
+
+        # 创建 Treeview 表格
+        columns = ("index", "address", "port", "connect_time")
+        self.clients_tree = ttk.Treeview(clients_list_frame, columns=columns, show="headings", height=6)
+
+        # 设置列标题和宽度
+        self.clients_tree.heading("index", text="#")
+        self.clients_tree.heading("address", text="IP 地址")
+        self.clients_tree.heading("port", text="端口")
+        self.clients_tree.heading("connect_time", text="连接时间")
+
+        self.clients_tree.column("index", width=40, anchor=tk.CENTER)
+        self.clients_tree.column("address", width=150, anchor=tk.W)
+        self.clients_tree.column("port", width=80, anchor=tk.CENTER)
+        self.clients_tree.column("connect_time", width=150, anchor=tk.W)
+
+        # 添加滚动条
+        scrollbar_y = ttk.Scrollbar(clients_list_frame, orient=tk.VERTICAL, command=self.clients_tree.yview)
+        self.clients_tree.configure(yscrollcommand=scrollbar_y.set)
+
+        # 布局
+        self.clients_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar_y.pack(side=tk.RIGHT, fill=tk.Y)
 
         # 增加能量阈值控制区域 - 左声道（customer）
         threshold_left_frame = ttk.LabelFrame(self.root, text="左声道能量阈值 (customer)", padding=10)
@@ -801,6 +858,25 @@ class ServiceGUI:
     def _set_clients_count(self, count):
         self.clients_value.config(text=str(count))
 
+    def update_client_info(self, client_list):
+        """更新客户端详细信息列表"""
+        self.root.after(0, self._update_clients_tree, client_list)
+
+    def _update_clients_tree(self, client_list):
+        """更新 Treeview 中的客户端信息"""
+        # 清空现有数据
+        for item in self.clients_tree.get_children():
+            self.clients_tree.delete(item)
+
+        # 添加新数据
+        for idx, info in enumerate(client_list, 1):
+            self.clients_tree.insert("", tk.END, values=(
+                idx,
+                info['address'],
+                info['port'],
+                info['connect_time']
+            ))
+
     def start_services(self):
         # 创建格式显示标签（如果不存在）
         if not hasattr(self, 'format_label'):
@@ -820,6 +896,7 @@ class ServiceGUI:
             ws_port=self.ws_port,
             broadcaster=self.broadcaster,
             on_client_change=self.update_clients_count,
+            on_client_info_update=self.update_client_info,
             rate_limit=True,
             energy_threshold_left=self.energy_threshold_left,
             energy_threshold_right=self.energy_threshold_right,
