@@ -8,12 +8,10 @@ import subprocess
 import sys
 import os
 import platform  # 新增：用于判断操作系统
-import configparser  # 新增：用于读取配置文件
 
 class FreeSWITCHStreamer:
-    def __init__(self, root, rtmp_host="172.16.16.70"):
+    def __init__(self, root):
         self.root = root
-        self.rtmp_host = rtmp_host
         self.root.title("FreeSWITCH 推流工具 + 多 ASR 服务管理")
         self.root.geometry("1100x800")
 
@@ -298,7 +296,7 @@ class FreeSWITCHStreamer:
             messagebox.showerror("错误", "端口必须是数字")
             return
         port = int(port)
-        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} start rtmp://{self.rtmp_host}:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} start rtmp://172.16.16.70:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
         if res["success"]:
             # 记录推流 (uuid, port) 避免重复记录
             record = {"uuid": self.selected_uuid, "port": port}
@@ -318,7 +316,7 @@ class FreeSWITCHStreamer:
             messagebox.showerror("错误", "端口必须是数字")
             return
         port = int(port_str)
-        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream")
+        res = self.exec_fs_cli(f"uuid_record {self.selected_uuid} stop rtmp://172.16.16.70:{port}/live/stream")
         # 从记录中移除该项
         record = {"uuid": self.selected_uuid, "port": port}
         if record in self.stream_records:
@@ -340,7 +338,7 @@ class FreeSWITCHStreamer:
         for record in records_to_stop:
             uuid = record["uuid"]
             port = record["port"]
-            res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+            res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://172.16.16.70:{port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
             if res["success"]:
                 success_count += 1
                 # 从原列表中移除已停止的记录
@@ -376,7 +374,8 @@ class FreeSWITCHStreamer:
 
         cmd = [sys.executable, server_script, "-p", str(port), "-m", "gui", "-c", channel]
         try:
-            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            # GUI模式需要显示窗口
+            creationflags = 0  # 显示窗口
             proc = subprocess.Popen(cmd, creationflags=creationflags)
             svc_info = {"port": port, "channel": channel, "process": proc, "pid": proc.pid}
             self.asr_services.append(svc_info)
@@ -546,7 +545,8 @@ class FreeSWITCHStreamer:
         ]
 
         try:
-            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            # GUI模式需要显示窗口，不使用 CREATE_NO_WINDOW
+            creationflags = 0  # 默认显示窗口
             proc = subprocess.Popen(cmd, creationflags=creationflags)
             # 记录服务信息
             relay_info = {
@@ -565,9 +565,9 @@ class FreeSWITCHStreamer:
 
             # 等待一小会儿让服务启动，然后触发 FreeSWITCH 推流
             time.sleep(1)
-            res = self.exec_fs_cli(f"uuid_record {uuid} start rtmp://{self.rtmp_host}:{rtmp_port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
+            res = self.exec_fs_cli(f"uuid_record {uuid} start rtmp://172.16.16.70:{rtmp_port}/live/stream audio_codec=aac samplerate=44100 channels=2 video_codec=none")
             if res["success"]:
-                print(f"[成功] FreeSWITCH 推流已启动：rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                print(f"[成功] FreeSWITCH 推流已启动：rtmp://172.16.16.70:{rtmp_port}/live/stream")
                 # 记录推流信息
                 self.stream_records.append({"uuid": uuid, "port": rtmp_port})
             else:
@@ -586,9 +586,9 @@ class FreeSWITCHStreamer:
                 try:
                     # 先停止 FreeSWITCH 推流
                     rtmp_port = svc["rtmp_port"]
-                    res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                    res = self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://172.16.16.70:{rtmp_port}/live/stream")
                     if res["success"]:
-                        print(f"[成功] FreeSWITCH 推流已停止：rtmp://{self.rtmp_host}:{rtmp_port}/live/stream")
+                        print(f"[成功] FreeSWITCH 推流已停止：rtmp://172.16.16.70:{rtmp_port}/live/stream")
                     # 从 stream_records 中移除
                     self.stream_records = [r for r in self.stream_records if not (r["uuid"] == uuid and r["port"] == rtmp_port)]
 
@@ -686,7 +686,7 @@ class FreeSWITCHStreamer:
                 # 通道已经不存在了，停止推流
                 port = record["port"]
                 print(f"[清理] 通道 {uuid} 已断开，停止推流（端口 {port}）")
-                self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://{self.rtmp_host}:{port}/live/stream")
+                self.exec_fs_cli(f"uuid_record {uuid} stop rtmp://172.16.16.70:{port}/live/stream")
                 records_to_remove.append(record)
 
         # 从记录中移除
@@ -722,30 +722,7 @@ class FreeSWITCHStreamer:
             time.sleep(1)
 
 
-def load_config():
-    """加载配置文件"""
-    config = configparser.ConfigParser()
-    config_file = "fs_gui_config.ini"
-    
-    # 检查配置文件是否存在
-    if os.path.exists(config_file):
-        config.read(config_file, encoding='utf-8')
-        rtmp_host = config.get('DEFAULT', 'rtmp_host', fallback='172.16.16.70')
-        return rtmp_host
-    else:
-        # 创建默认配置文件
-        config['DEFAULT'] = {
-            'rtmp_host': '172.16.16.70',
-            'description': 'FreeSWITCH 推流工具配置文件'
-        }
-        with open(config_file, 'w', encoding='utf-8') as f:
-            config.write(f)
-        print(f"[提示] 已创建默认配置文件 {config_file}")
-        return '172.16.16.70'
-
-
 if __name__ == "__main__":
-    rtmp_host = load_config()
     root = tk.Tk()
-    app = FreeSWITCHStreamer(root, rtmp_host=rtmp_host)
+    app = FreeSWITCHStreamer(root)
     root.mainloop()

@@ -1,0 +1,10 @@
+{
+  "format": "pcm",
+  "sample_rate": 44100,
+  "channels": 2,
+  "sample_width": 2,
+  "num_samples": 2048,
+  "duration": 0.046439909297052155,
+  "detected_format": "pcm",
+  "data_size": 4096
+}

@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package audio_relay;
+
+import "audio_frame.proto";
+import "call_event.proto";
+
+// 音频中转服务
+service AudioRelayService {
+  // 上报通话事件
+  rpc ReportCallEvent(CallEvent) returns (EventResponse);
+
+  // 上报音频帧（流式）
+  rpc StreamAudioFrame(stream AudioFrame) returns (FrameResponse);
+
+  // 批量上报音频帧
+  rpc BatchAudioFrames(AudioFrameBatch) returns (BatchResponse);
+
+  // 获取通话状态
+  rpc GetCallStatus(CallStatusRequest) returns (CallStatus);
+}
+
+// 事件响应
+message EventResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// 帧响应
+message FrameResponse {
+  bool success = 1;
+  int32 sequence = 2;
+}
+
+// 帧批次
+message AudioFrameBatch {
+  repeated AudioFrame frames = 1;
+}
+
+// 批次响应
+message BatchResponse {
+  bool success = 1;
+  int32 processed_count = 2;
+  repeated int32 failed_sequences = 3;
+}
+
+// 通话状态请求
+message CallStatusRequest {
+  string call_id = 1;
+}
+
+// 通话状态
+message CallStatus {
+  bool is_active = 1;
+  string state = 2;
+  int64 duration_seconds = 3;
+}

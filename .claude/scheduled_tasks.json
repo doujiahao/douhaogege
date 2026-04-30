@@ -1,0 +1,14 @@
+{
+  "tasks": [
+    {
+      "id": "d2cd3e87",
+      "cron": "0 9 * * *",
+      "prompt": "Check for any pending tasks or reminders",
+      "createdAt": 1777382214205,
+      "lastFiredAt": 1777512600910,
+      "recurring": true,
+      "createdBySessionId": "ed04ba5a-e3bd-4dbe-99f0-0a679f1c9bf4",
+      "createdByPid": 23692
+    }
+  ]
+}

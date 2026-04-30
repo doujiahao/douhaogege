@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  audio-relay:
+    build: .
+    container_name: audio-relay-service
+    restart: unless-stopped
+    ports:
+      # Web 管理界面
+      - "8080:8080"
+      # WebSocket（前端实时更新）
+      - "9877:9877"
+      # RTMP 端口范围
+      - "41300-41500:41300-41500"
+      - "41600-41800:41600-41800"
+    volumes:
+      # 持久化日志
+      - ./logs:/app/logs
+      # 配置文件
+      - ./config/config.yaml:/app/config/config.yaml:ro
+    environment:
+      - LOG_LEVEL=INFO
+      - EXCHANGE_TYPE=freeswitch
+      - MIDDLEWARE_URL=http://jeegc:8080/api
+    networks:
+      - audio-network
+    depends_on:
+      - jeegc
+
+  # 中间层服务 (示例，需要替换为实际的 jeegc 服务)
+  jeegc:
+    image: jeegc-service:latest
+    container_name: jeegc-middleware
+
+    restart: unless-stopped
+    ports:
+      - "9000:8080"
+    volumes:
+      - ./jeegc-data:/data
+    networks:
+      - audio-network
+
+networks:
+  audio-network:
+    driver: bridge

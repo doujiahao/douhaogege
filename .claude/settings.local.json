@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m grpc_tools.protoc -I./proto --python_out=. proto/service.proto proto/audio_frame.proto proto/call_event.proto)",
+      "Read(//c/Users/Users/adad/Documents/trae_projects/audio-relay-service/**)",
+      "Bash(python -c ':*)",
+      "Bash(python -m py_compile \"c:/Users/adad/Documents/trae_projects/rtmp_web_relay.py\")",
+      "Bash(python -m py_compile trmp_receiver_service.py)",
+      "Bash(python -m py_compile fs_gui.py)"
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# 虚拟环境
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 日志
+logs/
+*.log
+
+# 配置（保留模板）
+config/config.yaml
+
+# 临时文件
+*.tmp
+.DS_Store
+
+# Protobuf
+_pb2.py
+_pb2_grpc.py
+
+# Docker
+docker-compose.override.yml

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>音频中转服务管理</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 导航栏 -->
+    <nav class="navbar">
+      <div class="logo">🎙️ Audio Relay Service</div>
+      <ul class="nav-menu">
+        <li @click="currentView='dashboard'" :class="{active: currentView=='dashboard'}">仪表盘</li>
+        <li @click="currentView='calls'" :class="{active: currentView=='calls'}">通话管理</li>
+        <li @click="currentView='settings'" :class="{active: currentView=='settings'}">配置</li>
+      </ul>
+      <div class="status" :class="{'connected': wsConnected}">
+        {{ wsConnected ? '● 已连接' : '○ 未连接' }}
+      </div>
+    </nav>
+
+    <!-- 仪表盘 -->
+    <div v-if="currentView=='dashboard'" class="dashboard">
+      <h2>系统概览</h2>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <h3>活跃通话</h3>
+          <p class="stat-value">{{ stats.activeCalls || 0 }}</p>
+        </div>
+        <div class="stat-card">
+          <h3>今日通话</h3>
+          <p class="stat-value">{{ stats.totalCalls || 0 }}</p>
+        </div>
+        <div class="stat-card">
+          <h3>成功率</h3>
+          <p class="stat-value">{{ (stats.successRate || 0).toFixed(1) }}%</p>
+        </div>
+        <div class="stat-card">
+          <h3>音频段</h3>
+          <p class="stat-value">{{ stats.audioSegments || 0 }}</p>
+        </div>
+      </div>
+
+      <h2>当前活跃通话</h2>
+      <table class="calls-table">
+        <thead>
+          <tr>
+            <th>通话ID</th>
+            <th>方向</th>
+            <th>主叫</th>
+            <th>被叫</th>
+            <th>时长</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="call in activeCalls" :key="call.call_id">
+            <td>{{ call.call_id.substring(0, 8) }}...</td>
+            <td>{{ call.direction }}</td>
+            <td>{{ call.caller_number || '-' }}</td>
+            <td>{{ call.callee_number || '-' }}</td>
+            <td>{{ formatDuration(call.duration) }}</td>
+            <td>
+              <button @click="hangupCall(call.call_id)" class="btn btn-danger btn-sm">挂断</button>
+            </td>
+          </tr>
+          <tr v-if="activeCalls.length === 0">
+            <td colspan="6" class="empty-state">暂无活跃通话</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 通话管理 -->
+    <div v-if="currentView=='calls'" class="calls-view">
+      <h2>通话管理</h2>
+      <div class="search-bar">
+        <input v-model="searchQuery" placeholder="搜索通话ID或号码..." class="search-input">
+        <select v-model="statusFilter" class="filter-select">
+          <option value="all">全部状态</option>
+          <option value="active">活跃</option>
+          <option value="ended">已结束</option>
+        </select>
+        <button @click="searchCalls" class="btn btn-primary">查询</button>
+      </div>
+
+      <table class="calls-table">
+        <thead>
+          <tr>
+            <th>通话时间</th>
+            <th>通话ID</th>
+            <th>方向</th>
+            <th>主叫</th>
+            <th>被叫</th>
+            <th>时长</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="call in filteredCalls" :key="call.call_id">
+            <td>{{ formatTime(call.start_time) }}</td>
+            <td>{{ call.call_id.substring(0, 8) }}...</td>
+            <td>{{ call.direction }}</td>
+            <td>{{ call.caller_number || '-' }}</td>
+            <td>{{ call.callee_number || '-' }}</td>
+            <td>{{ formatDuration(call.duration) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 配置 -->
+    <div v-if="currentView=='settings'" class="settings-view">
+      <h2>服务配置</h2>
+
+      <div class="config-section">
+        <h3>交换系统配置</h3>
+        <div class="form-group">
+          <label>类型</label>
+          <input v-model="config.exchange.type" class="form-input" disabled>
+        </div>
+        <div class="form-group">
+          <label>地址</label>
+          <input v-model="config.exchange.host" class="form-input">
+        </div>
+        <div class="form-group">
+          <label>端口</label>
+          <input v-model="config.exchange.port" class="form-input" type="number">
+        </div>
+        <div class="form-actions">
+          <button @click="testConnection('exchange')" class="btn btn-secondary">测试连接</button>
+          <button @click="saveConfig('exchange')" class="btn btn-primary">保存</button>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>音频处理配置</h3>
+        <div class="form-group">
+          <label>能量阈值 ({{ audioConfig.energy_threshold }})</label>
+          <input type="range" min="0" max="5000" step="10"
+                 v-model="audioConfig.energy_threshold"
+                 @input="updateAudioConfig" class="form-slider">
+        </div>
+        <div class="form-group">
+          <label>静音超时 ({{ audioConfig.silence_timeout }}s)</label>
+          <input type="range" min="1.0" max="5.0" step="0.1"
+                 v-model="audioConfig.silence_timeout"
+                 @input="updateAudioConfig" class="form-slider">
+        </div>
+        <div class="form-group">
+          <label>VAD 级别 ({{ audioConfig.vad_aggressiveness }})</label>
+          <input type="range" min="0" max="3" step="1"
+                 v-model="audioConfig.vad_aggressiveness"
+                 @input="updateAudioConfig" class="form-slider">
+        </div>
+        <div class="form-actions">
+          <button @click="resetAudioConfig" class="btn btn-secondary">重置</button>
+          <button @click="saveAudioConfig" class="btn btn-primary">保存</button>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>中间层配置</h3>
+        <div class="form-group">
+          <label>URL</label>
+          <input v-model="config.middleware.url" class="form-input">
+        </div>
+        <div class="form-group">
+          <label>超时 (秒)</label>
+          <input v-model="config.middleware.timeout" class="form-input" type="number">
+        </div>
+        <div class="form-actions">
+          <button @click="testConnection('middleware')" class="btn btn-secondary">测试连接</button>
+          <button @click="saveConfig('middleware')" class="btn btn-primary">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

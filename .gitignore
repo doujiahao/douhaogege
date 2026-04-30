@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+audio-relay-service/audio-relay-env/
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude
+.claude/scheduled_tasks.json
+.claude/scheduled_tasks.lock
+*.tmp
+
+# Audio files (temporary)
+captured_audio/
+audio_segments/
+*.pcm
+*.wav
+
+# OS
+.DS_Store
+Thumbs.db

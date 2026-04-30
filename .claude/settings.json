@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python rtmp_web_relay.py --phone 1234 --mode gui --rtmp-port 41301 --ws-port 41601 --channel left --speaker-role customer --help)",
+      "Bash(pip install *)",
+      "Bash(ffmpeg -version)",
+      "Bash(protoc --python_out=. proto/audio_frame.proto proto/call_event.proto proto/service.proto)",
+      "Bash(python main.py)",
+      "Bash(python -m pip install --upgrade setuptools)",
+      "Bash(python -m pip install --target \"C:\\\\Users\\\\adad\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\Lib\\\\site-packages\" setuptools --upgrade)",
+      "Bash(python -c \"import pkg_resources; print\\('pkg_resources available'\\)\")",
+      "Bash(python -c \"from setuptools import _distutils; print\\(setuptools.__file__\\)\")",
+      "Bash(python -m pip install --upgrade pip setuptools wheel)",
+      "Bash(python -m pip install --user setuptools)",
+      "Read(//c/Users/adad/AppData/Local/Programs/Python/Python312/Lib/site-packages/**)",
+      "Bash(findstr \":8080.*LISTENING\")",
+      "Bash(findstr \":9877.*ESTABLISHED\")",
+      "Bash(curl -s \"http://localhost:8080/api/v1/calls/active\")"
+    ]
+  }
+}

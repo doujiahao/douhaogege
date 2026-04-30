@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package audio_relay;
+
+// 通话事件类型
+enum CallEventType {
+  CALL_UNKNOWN = 0;
+  CALL_STARTED = 1;         // 通话开始
+  CALL_ANSWERED = 2;        // 通话应答
+  CALL_ENDED = 3;           // 通话结束
+  CALL_FAILED = 4;           // 通话失败
+  CALL_HELD = 5;            // 通话保持
+  CALL_UNHELD = 6;          // 通话取消保持
+  CALL_TRANSFERRED = 7;      // 通话转移
+}
+
+// 通话方向
+enum CallDirection {
+  DIRECTION_UNKNOWN = 0;
+  INBOUND = 1;              // 呼入
+  OUTBOUND = 2;             // 呼出
+  INTERNAL = 3;              // 内部
+}
+
+// 通话事件消息
+message CallEvent {
+  string call_id = 1;           // 通话唯一标识
+  string session_id = 2;         // 会话ID
+  CallEventType event_type = 3;    // 事件类型
+  CallDirection direction = 4;      // 通话方向
+
+  // 参与方信息
+  string caller_number = 5;      // 主叫号码
+  string caller_name = 6;        // 主叫姓名
+  string callee_number = 7;      // 被叫号码
+  string callee_name = 8;        // 被叫姓名
+
+  // 通话信息
+  int64 start_time = 9;          // 开始时间
+  int64 end_time = 10;           // 结束时间
+  int32 duration = 11;           // 通话时长(秒)
+  string hangup_cause = 12;      // 挂断原因
+
+  // 状态信息
+  bool is_answered = 13;         // 是否已应答
+  string channel_state = 14;      // 通道状态
+
+  // 元数据
+  map<string, string> metadata = 15;
+  int64 timestamp = 16;           // Unix时间戳(微秒)
+}
